@@ -99,6 +99,8 @@ def style_and_export_pivot(pivot_df, sheet_name="Comparison"):
     total_font = Font(name="Calibri", size=10, bold=True, color="000000")
     region_fill = PatternFill(start_color="EBF5FF", end_color="EBF5FF", fill_type="solid")
     region_font = Font(name="Calibri", size=10, bold=True, color="1E3A5F")
+    city_fill = PatternFill(start_color="F0F7FF", end_color="F0F7FF", fill_type="solid")
+    city_font = Font(name="Calibri", size=10, bold=True, color="2B4C7E")
     data_font = Font(name="Calibri", size=10, color="000000")
     
     align_center = Alignment(horizontal="center", vertical="center", wrap_text=False)
@@ -189,6 +191,7 @@ def style_and_export_pivot(pivot_df, sheet_name="Comparison"):
             first_str = str(row_data.iloc[0]).strip() if len(row_data) > 0 else ""
             is_grand_total = (str(idx_val).strip().lower() in ['grand total', 'aggregate / average'] or first_str.lower() in ['grand total', 'aggregate / average'] or first_str.lower().startswith('aggregate'))
             is_region_row = first_str.startswith("📍")
+            is_city_row = first_str.startswith("🏙️")
             for c_idx, (col_name, val) in enumerate(zip(pivot_df.columns, row_data), start=1):
                 val_cell = ws.cell(row=r_idx, column=c_idx)
                 if is_grand_total:
@@ -197,6 +200,9 @@ def style_and_export_pivot(pivot_df, sheet_name="Comparison"):
                 elif is_region_row:
                     val_cell.font = region_font
                     val_cell.fill = region_fill
+                elif is_city_row:
+                    val_cell.font = city_font
+                    val_cell.fill = city_fill
                 else:
                     val_cell.font = data_font
                 
@@ -1106,6 +1112,8 @@ if uploaded_files:
                     val_str = str(row[first_col_name]).strip()
                     if val_str.startswith("📍"):
                         return ['background-color: #EBF5FF; color: #1E3A5F; font-weight: 700; text-align: left;'] + ['background-color: #EBF5FF; color: #1E3A5F; font-weight: 700; text-align: center;'] * (len(row) - 1)
+                    if val_str.startswith("🏙️"):
+                        return ['background-color: #F0F7FF; color: #2B4C7E; font-weight: 700; text-align: left;'] + ['background-color: #F0F7FF; color: #2B4C7E; font-weight: 700; text-align: center;'] * (len(row) - 1)
                     if val_str == "Grand Total":
                         return ['background-color: #E2E8F0; color: #0F172A; font-weight: 700; text-align: left;'] + ['background-color: #E2E8F0; color: #0F172A; font-weight: 700; text-align: center;'] * (len(row) - 1)
                     if val_str.startswith("▸"):
@@ -1610,6 +1618,11 @@ if uploaded_files:
                 else:
                     city_filtered_sales['_region'] = "All Regions"
 
+                if city_col:
+                    city_filtered_sales['_city'] = city_filtered_sales[city_col].fillna("Unspecified").astype(str).str.strip().str.title()
+                else:
+                    city_filtered_sales['_city'] = "All Cities"
+
                 if prod_col:
                     raw_p = city_filtered_sales[prod_col].fillna("Unknown").astype(str).str.strip()
                     if item_id_col:
@@ -1708,7 +1721,7 @@ if uploaded_files:
                 )
 
                 st.markdown("#### 📦 Region → Product → MRP Breakdown")
-                pm_grp = scoped_sales.groupby(['_region', '_clean_product', '_mrp_label', '_mrp_num'], as_index=False).agg(
+                pm_grp = scoped_sales.groupby(['_region', '_city', '_clean_product', '_mrp_label', '_mrp_num'], as_index=False).agg(
                     Orders=(_order_col_city, 'nunique') if _order_col_city else ('_clean_product', 'count'),
                     Units=('_qty', 'sum'),
                     Sales=('_gross_amt', 'sum')
@@ -1733,61 +1746,84 @@ if uploaded_files:
                     r_aov = round(r_sales / r_orders, 2) if r_orders > 0 else 0.0
 
                     stacked_rows.append({
-                        'REGION / PRODUCT / MRP': f"📍 {reg_name}",
+                        'REGION / CITY / PRODUCT / MRP': f"📍 {reg_name}",
                         'ORDERS': r_orders,
                         'UNITS': r_units,
                         'SALES (₹)': r_sales,
                         'AOV (₹)': r_aov
                     })
 
-                    prod_order = (
-                        r_sub.groupby('_clean_product')['Sales']
+                    city_order = (
+                        r_sub.groupby('_city')['Sales']
                         .sum()
                         .sort_values(ascending=False)
                         .index.tolist()
                     )
 
-                    for prod_name in prod_order:
-                        p_sub = r_sub[r_sub['_clean_product'] == prod_name].sort_values(by=['Sales', '_mrp_num'], ascending=[False, True])
-                        p_sales = round(p_sub['Sales'].sum(), 2)
-                        p_orders = int(p_sub['Orders'].sum())
-                        p_units = int(p_sub['Units'].sum())
-                        p_aov = round(p_sales / p_orders, 2) if p_orders > 0 else 0.0
+                    for city_name in city_order:
+                        c_sub = r_sub[r_sub['_city'] == city_name]
+                        c_sales = round(c_sub['Sales'].sum(), 2)
+                        c_orders = int(c_sub['Orders'].sum())
+                        c_units = int(c_sub['Units'].sum())
+                        c_aov = round(c_sales / c_orders, 2) if c_orders > 0 else 0.0
 
                         stacked_rows.append({
-                            'REGION / PRODUCT / MRP': f"   ▸ {prod_name}",
-                            'ORDERS': p_orders,
-                            'UNITS': p_units,
-                            'SALES (₹)': p_sales,
-                            'AOV (₹)': p_aov
+                            'REGION / CITY / PRODUCT / MRP': f"  🏙️ {city_name}",
+                            'ORDERS': c_orders,
+                            'UNITS': c_units,
+                            'SALES (₹)': c_sales,
+                            'AOV (₹)': c_aov
                         })
 
-                        for _, m_row in p_sub.iterrows():
-                            m_sales = round(float(m_row['Sales']), 2)
-                            m_orders = int(m_row['Orders'])
-                            m_units = int(m_row['Units'])
-                            m_aov = round(float(m_row['AOV']), 2)
+                        prod_order = (
+                            c_sub.groupby('_clean_product')['Sales']
+                            .sum()
+                            .sort_values(ascending=False)
+                            .index.tolist()
+                        )
+
+                        for prod_name in prod_order:
+                            p_sub = c_sub[c_sub['_clean_product'] == prod_name].sort_values(by=['Sales', '_mrp_num'], ascending=[False, True])
+                            p_sales = round(p_sub['Sales'].sum(), 2)
+                            p_orders = int(p_sub['Orders'].sum())
+                            p_units = int(p_sub['Units'].sum())
+                            p_aov = round(p_sales / p_orders, 2) if p_orders > 0 else 0.0
 
                             stacked_rows.append({
-                                'REGION / PRODUCT / MRP': f"       • MRP: {m_row['_mrp_label']}",
-                                'ORDERS': m_orders,
-                                'UNITS': m_units,
-                                'SALES (₹)': m_sales,
-                                'AOV (₹)': m_aov
+                                'REGION / CITY / PRODUCT / MRP': f"     ▸ {prod_name}",
+                                'ORDERS': p_orders,
+                                'UNITS': p_units,
+                                'SALES (₹)': p_sales,
+                                'AOV (₹)': p_aov
                             })
 
-                            export_flat_rows.append({
-                                'REGION': reg_name,
-                                'PRODUCT NAME': prod_name,
-                                'MRP': m_row['_mrp_label'],
-                                'ORDERS': m_orders,
-                                'UNITS': m_units,
-                                'SALES (₹)': m_sales,
-                                'AOV (₹)': m_aov
-                            })
+                            for _, m_row in p_sub.iterrows():
+                                m_sales = round(float(m_row['Sales']), 2)
+                                m_orders = int(m_row['Orders'])
+                                m_units = int(m_row['Units'])
+                                m_aov = round(float(m_row['AOV']), 2)
+
+                                stacked_rows.append({
+                                    'REGION / CITY / PRODUCT / MRP': f"         • MRP: {m_row['_mrp_label']}",
+                                    'ORDERS': m_orders,
+                                    'UNITS': m_units,
+                                    'SALES (₹)': m_sales,
+                                    'AOV (₹)': m_aov
+                                })
+
+                                export_flat_rows.append({
+                                    'REGION': reg_name,
+                                    'CITY': city_name,
+                                    'PRODUCT NAME': prod_name,
+                                    'MRP': m_row['_mrp_label'],
+                                    'ORDERS': m_orders,
+                                    'UNITS': m_units,
+                                    'SALES (₹)': m_sales,
+                                    'AOV (₹)': m_aov
+                                })
 
                 stacked_rows.append({
-                    'REGION / PRODUCT / MRP': "Grand Total",
+                    'REGION / CITY / PRODUCT / MRP': "Grand Total",
                     'ORDERS': int(scoped_sales[_order_col_city].nunique()) if _order_col_city else int(len(scoped_sales)),
                     'UNITS': int(scoped_sales['_qty'].sum()),
                     'SALES (₹)': round(float(scoped_sales['_gross_amt'].sum()), 2),
@@ -1832,23 +1868,37 @@ if uploaded_files:
 
                 with col_p1:
                     if not state_contrib.empty:
+                        variant_grp = scoped_sales.groupby(['_clean_product', '_mrp_label'], as_index=False).agg(
+                            Total_Sales=('_gross_amt', 'sum'),
+                            Total_Orders=(_order_col_city, 'nunique') if _order_col_city else ('_clean_product', 'count'),
+                            Units_Sold=('_qty', 'sum')
+                        ).sort_values(by='Total_Sales', ascending=False).head(6).copy()
+                        variant_grp['Variant_Label'] = variant_grp.apply(
+                            lambda r: f"{r['_clean_product']} ({r['_mrp_label']})", axis=1
+                        )
+                        variant_grp['AOV'] = variant_grp.apply(
+                            lambda r: round(r['Total_Sales'] / r['Total_Orders'], 2) if r['Total_Orders'] > 0 else 0.0, axis=1
+                        )
+                        reg_title_suffix = f" — {sel_state}" if sel_state != "All Regions" else " — All Regions"
                         fig_state_pie = px.pie(
-                            state_contrib,
-                            names='_region',
+                            variant_grp,
+                            names='Variant_Label',
                             values='Total_Sales',
-                            title='Top 5 States Contribution (₹)',
-                            color_discrete_sequence=['#33546D', '#5B7F95', '#7FA3B8', '#A8C0D1', '#D3DEE6']
+                            title=f'Top Product Variants Contribution{reg_title_suffix} (₹)',
+                            color_discrete_sequence=['#33546D', '#5B7F95', '#7FA3B8', '#A8C0D1', '#BFD4E3', '#D3DEE6']
                         )
                         fig_state_pie.update_traces(
-                            textposition='inside',
-                            textinfo='percent+label',
-                            hovertemplate='<b>State:</b> %{label}<br><b>Sales:</b> ₹%{value:,.2f}<br><b>Orders:</b> %{customdata[0]:,}<br><b>AOV:</b> ₹%{customdata[1]:,.2f}<br><b>Share:</b> %{percent}<extra></extra>',
-                            customdata=np.stack((state_contrib['Total_Orders'], state_contrib['AOV']), axis=-1)
+                            textposition='outside',
+                            textinfo='label+value+percent',
+                            texttemplate='%{label}: ₹%{value:,.0f} (%{percent})',
+                            hovertemplate='<b>Variant:</b> %{label}<br><b>Sales:</b> ₹%{value:,.2f}<br><b>Orders:</b> %{customdata[0]:,}<br><b>Units:</b> %{customdata[1]:,}<br><b>AOV:</b> ₹%{customdata[2]:,.2f}<br><b>Share:</b> %{percent}<extra></extra>',
+                            customdata=np.stack((variant_grp['Total_Orders'], variant_grp['Units_Sold'], variant_grp['AOV']), axis=-1)
                         )
                         fig_state_pie.update_layout(
                             template='plotly_white',
-                            height=400,
-                            font=dict(family='Arial, sans-serif', color='#29465B')
+                            height=430,
+                            showlegend=False,
+                            font=dict(family='Arial, sans-serif', color='#29465B', size=11)
                         )
                         st.plotly_chart(fig_state_pie, use_container_width=True)
 
@@ -1869,7 +1919,7 @@ if uploaded_files:
                         )
                         fig_city_pie.update_layout(
                             template='plotly_white',
-                            height=400,
+                            height=430,
                             font=dict(family='Arial, sans-serif', color='#29465B')
                         )
                         st.plotly_chart(fig_city_pie, use_container_width=True)
