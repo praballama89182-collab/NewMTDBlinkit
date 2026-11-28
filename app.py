@@ -97,6 +97,8 @@ def style_and_export_pivot(pivot_df, sheet_name="Comparison"):
     index_font = Font(name="Calibri", size=10, bold=True, color="33546D")
     total_fill = PatternFill(start_color="E2E8F0", end_color="E2E8F0", fill_type="solid")
     total_font = Font(name="Calibri", size=10, bold=True, color="000000")
+    region_fill = PatternFill(start_color="EBF5FF", end_color="EBF5FF", fill_type="solid")
+    region_font = Font(name="Calibri", size=10, bold=True, color="1E3A5F")
     data_font = Font(name="Calibri", size=10, color="000000")
     
     align_center = Alignment(horizontal="center", vertical="center", wrap_text=False)
@@ -184,12 +186,19 @@ def style_and_export_pivot(pivot_df, sheet_name="Comparison"):
             cell.border = thin_border
 
         for r_idx, (idx_val, row_data) in enumerate(pivot_df.iterrows(), start=2):
-            is_grand_total = (str(idx_val).strip().lower() in ['grand total', 'aggregate / average'] or (len(row_data) > 0 and str(row_data.iloc[0]).strip().lower().startswith('aggregate')))
+            first_str = str(row_data.iloc[0]).strip() if len(row_data) > 0 else ""
+            is_grand_total = (str(idx_val).strip().lower() in ['grand total', 'aggregate / average'] or first_str.lower() in ['grand total', 'aggregate / average'] or first_str.lower().startswith('aggregate'))
+            is_region_row = first_str.startswith("📍")
             for c_idx, (col_name, val) in enumerate(zip(pivot_df.columns, row_data), start=1):
                 val_cell = ws.cell(row=r_idx, column=c_idx)
-                val_cell.font = total_font if is_grand_total else data_font
                 if is_grand_total:
+                    val_cell.font = total_font
                     val_cell.fill = total_fill
+                elif is_region_row:
+                    val_cell.font = region_font
+                    val_cell.fill = region_fill
+                else:
+                    val_cell.font = data_font
                 
                 val_cell.alignment = align_center
                 val_cell.border = thin_border
@@ -1080,19 +1089,33 @@ if uploaded_files:
                 out[col] = out[col].map(lambda v: _format_dashboard_value(v, col))
             return out
 
-        def render_unified_single_table(df_to_show, key_prefix="mom"):
+        def render_unified_single_table(df_to_show, key_prefix="mom", highlight_region_rows=False):
             if df_to_show is None or df_to_show.empty:
                 return
             display_df = format_dashboard_dataframe(df_to_show)
-            styled_df = display_df.style.set_properties(**{
+            styler = display_df.style.set_properties(**{
                 'text-align': 'center',
                 'vertical-align': 'middle'
             }).set_table_styles([
                 {'selector': 'th', 'props': [('text-align', 'center'), ('vertical-align', 'middle'), ('background-color', '#EAF0F5'), ('color', '#243A4D')]},
                 {'selector': 'td', 'props': [('text-align', 'center'), ('vertical-align', 'middle')]}
             ])
+            if highlight_region_rows and len(display_df.columns) > 0:
+                first_col_name = display_df.columns[0]
+                def _row_highlight(row):
+                    val_str = str(row[first_col_name]).strip()
+                    if val_str.startswith("📍"):
+                        return ['background-color: #EBF5FF; color: #1E3A5F; font-weight: 700; text-align: left;'] + ['background-color: #EBF5FF; color: #1E3A5F; font-weight: 700; text-align: center;'] * (len(row) - 1)
+                    if val_str == "Grand Total":
+                        return ['background-color: #E2E8F0; color: #0F172A; font-weight: 700; text-align: left;'] + ['background-color: #E2E8F0; color: #0F172A; font-weight: 700; text-align: center;'] * (len(row) - 1)
+                    if val_str.startswith("▸"):
+                        return ['font-weight: 600; text-align: left;'] + ['text-align: center;'] * (len(row) - 1)
+                    if val_str.startswith("•"):
+                        return ['color: #475569; text-align: left;'] + ['text-align: center;'] * (len(row) - 1)
+                    return ['text-align: center;'] * len(row)
+                styler = styler.apply(_row_highlight, axis=1)
             st.dataframe(
-                styled_df,
+                styler,
                 use_container_width=True,
                 hide_index=False if (isinstance(df_to_show.index, pd.Index) and df_to_show.index.name) else True,
                 key=f"{key_prefix}_grid"
@@ -1648,7 +1671,6 @@ if uploaded_files:
                 if sel_state != "All Regions":
                     scoped_sales = scoped_sales[scoped_sales['_region'] == sel_state]
 
-                # 1. Compact Region-Wise Sales & Orders Table (City removed)
                 st.markdown("#### 🗺️ Region-Wise Sales & Orders")
                 reg_compact = scoped_sales.groupby('_region', as_index=False).agg(
                     Orders=(_order_col_city, 'nunique') if _order_col_city else ('_region', 'count'),
@@ -1685,7 +1707,6 @@ if uploaded_files:
                     key="btn_dl_reg_compact"
                 )
 
-                # 2. Region -> Product Name -> MRP -> Compact Metrics (stacked rows below each region)
                 st.markdown("#### 📦 Region → Product → MRP Breakdown")
                 pm_grp = scoped_sales.groupby(['_region', '_clean_product', '_mrp_label', '_mrp_num'], as_index=False).agg(
                     Orders=(_order_col_city, 'nunique') if _order_col_city else ('_clean_product', 'count'),
@@ -1711,7 +1732,6 @@ if uploaded_files:
                     r_units = int(r_sub['Units'].sum())
                     r_aov = round(r_sales / r_orders, 2) if r_orders > 0 else 0.0
 
-                    # Region header summary row
                     stacked_rows.append({
                         'REGION / PRODUCT / MRP': f"📍 {reg_name}",
                         'ORDERS': r_orders,
@@ -1734,7 +1754,6 @@ if uploaded_files:
                         p_units = int(p_sub['Units'].sum())
                         p_aov = round(p_sales / p_orders, 2) if p_orders > 0 else 0.0
 
-                        # Product row (if multiple MRPs exist, also shows product subtotal; if single MRP, still clearly structured)
                         stacked_rows.append({
                             'REGION / PRODUCT / MRP': f"   ▸ {prod_name}",
                             'ORDERS': p_orders,
@@ -1767,7 +1786,6 @@ if uploaded_files:
                                 'AOV (₹)': m_aov
                             })
 
-                # Overall Grand Total row
                 stacked_rows.append({
                     'REGION / PRODUCT / MRP': "Grand Total",
                     'ORDERS': int(scoped_sales[_order_col_city].nunique()) if _order_col_city else int(len(scoped_sales)),
@@ -1780,7 +1798,7 @@ if uploaded_files:
                 })
 
                 stacked_df = pd.DataFrame(stacked_rows)
-                render_unified_single_table(stacked_df, key_prefix="region_prod_mrp_stacked")
+                render_unified_single_table(stacked_df, key_prefix="region_prod_mrp_stacked", highlight_region_rows=True)
 
                 if export_flat_rows:
                     flat_export_df = pd.DataFrame(export_flat_rows)
