@@ -1563,7 +1563,7 @@ if uploaded_files:
                 st.info("Please upload a Sales Report to view the Daily Tracker.")
 
         with main_tab5:
-            st.subheader("📍 Region Level Overview & Variant Performance")
+            st.subheader("📍 Region Level Overview & Product / MRP Breakdown")
             if has_sales_data:
                 sales_months_avail = ["All Months"] + sorted(master_sales_df['Month'].dropna().unique().tolist(), key=lambda x: MONTH_ORDER_ASC.get(str(x).strip().upper(), 99))
                 sel_city_month = st.selectbox("Select Month for Region View:", sales_months_avail, key="city_month_filter")
@@ -1573,14 +1573,20 @@ if uploaded_files:
                     city_filtered_sales = city_filtered_sales[city_filtered_sales['Month'] == sel_city_month]
                 month_filtered_sales = city_filtered_sales.copy()
 
+                state_col = 'Supply State' if 'Supply State' in city_filtered_sales.columns else ('Region' if 'Region' in city_filtered_sales.columns else None)
+                city_col = 'Supply City' if 'Supply City' in city_filtered_sales.columns else ('City' if 'City' in city_filtered_sales.columns else None)
                 _order_col_city = next((c for c in ['Order Id', 'Order ID', 'OrderId', 'order_id'] if c in city_filtered_sales.columns), None)
-                prod_col = next((c for c in ['Product Name', 'Item Name', 'Product'] if c in city_filtered_sales.columns), None)
+                prod_col = next((c for c in ['Product Name', 'Item Name', 'Product', 'item_name'] if c in city_filtered_sales.columns), None)
                 item_id_col = next((c for c in ['Item Id', 'Item ID', 'item_id', 'SKU ID'] if c in city_filtered_sales.columns), None)
-                qty_col = next((c for c in ['Quantity', 'Qty', 'Units'] if c in city_filtered_sales.columns), None)
+                qty_col = next((c for c in ['Quantity', 'Qty', 'Units', 'qty_sold'] if c in city_filtered_sales.columns), None)
                 mrp_col = next((c for c in ['MRP (Rs)', 'MRP', 'mrp'] if c in city_filtered_sales.columns), None)
-                amt_col = next((c for c in ['Total Gross Bill Amount', 'Gross Amount', 'Selling Price (Rs)'] if c in city_filtered_sales.columns), None)
+                amt_col = next((c for c in ['Total Gross Bill Amount', 'Gross Amount', 'Selling Price (Rs)', 'gross_sales'] if c in city_filtered_sales.columns), None)
 
-                # Unify Product Name by Item Id & pair with MRP as Variant
+                if state_col:
+                    city_filtered_sales['_region'] = city_filtered_sales[state_col].fillna("Unspecified").astype(str).str.strip().str.title()
+                else:
+                    city_filtered_sales['_region'] = "All Regions"
+
                 if prod_col:
                     raw_p = city_filtered_sales[prod_col].fillna("Unknown").astype(str).str.strip()
                     if item_id_col:
@@ -1600,202 +1606,255 @@ if uploaded_files:
 
                 if mrp_col:
                     mrp_num = pd.to_numeric(city_filtered_sales[mrp_col], errors='coerce').fillna(0.0)
-                    city_filtered_sales['_variant_mrp'] = mrp_num.apply(lambda x: f"MRP ₹{int(round(x)):,}" if float(x).is_integer() else f"MRP ₹{x:,.2f}")
+                    city_filtered_sales['_mrp_num'] = mrp_num
+                    city_filtered_sales['_mrp_label'] = mrp_num.apply(lambda x: f"₹{int(round(x)):,}" if float(x).is_integer() else f"₹{x:,.2f}")
                 else:
-                    city_filtered_sales['_variant_mrp'] = "N/A"
+                    city_filtered_sales['_mrp_num'] = 0.0
+                    city_filtered_sales['_mrp_label'] = "N/A"
 
-                city_filtered_sales['_variant_label'] = city_filtered_sales['_clean_product'] + " (" + city_filtered_sales['_variant_mrp'] + ")"
-
-                # Overall Geographic Summary KPIs above breakdowns
                 ov_geo_sales = city_filtered_sales['_gross_amt'].sum()
                 ov_geo_orders = count_orders(city_filtered_sales)
                 ov_geo_units = int(city_filtered_sales['_qty'].sum()) if '_qty' in city_filtered_sales.columns else len(city_filtered_sales)
                 ov_geo_aov = round(ov_geo_sales / ov_geo_orders, 2) if ov_geo_orders > 0 else 0.0
-                ov_geo_regions = city_filtered_sales['Supply State'].nunique() if 'Supply State' in city_filtered_sales.columns else 0
-                ov_geo_cities = city_filtered_sales['Supply City'].nunique() if 'Supply City' in city_filtered_sales.columns else 0
+                ov_geo_regions = city_filtered_sales['_region'].nunique()
 
-                g1, g2, g3, g4, g5 = st.columns(5)
-                with g1: st.metric("Gross Bill Sales", f"₹{int(round(ov_geo_sales)):,}")
-                with g2: st.metric("Unique Orders", f"{ov_geo_orders:,}")
-                with g3: st.metric("Units Sold", f"{ov_geo_units:,}")
-                with g4: st.metric("AOV", f"₹{ov_geo_aov:,.2f}")
-                with g5: st.metric("Regions / Cities", f"{ov_geo_regions} / {ov_geo_cities}")
+                g1, g2, g3, g4 = st.columns(4)
+                with g1: st.metric("Gross Sales", f"₹{int(round(ov_geo_sales)):,}")
+                with g2: st.metric("Orders", f"{ov_geo_orders:,}")
+                with g3: st.metric("Units", f"{ov_geo_units:,}")
+                with g4: st.metric("AOV / Regions", f"₹{ov_geo_aov:,.2f} · {ov_geo_regions}")
 
-                state_agg = city_filtered_sales.groupby('Supply State').agg(
+                state_agg = city_filtered_sales.groupby('_region', as_index=False).agg(
                     Total_Sales=('_gross_amt', 'sum'),
-                    Total_Orders=(_order_col_city, 'nunique') if _order_col_city else ('Supply State', 'count')
-                ).reset_index()
+                    Total_Orders=(_order_col_city, 'nunique') if _order_col_city else ('_region', 'count'),
+                    Units_Sold=('_qty', 'sum')
+                )
 
-                all_states_total_sales = city_filtered_sales['_gross_amt'].sum()
-                all_states_total_orders = count_orders(city_filtered_sales)
-
-                state_options = [f"🌐 All Regions  •  Sales: ₹{int(round(all_states_total_sales)):,}  •  Orders: {all_states_total_orders:,}"]
-                state_mapping = {state_options[0]: "All States"}
+                state_options = [f"🌐 All Regions · ₹{int(round(ov_geo_sales)):,} · {ov_geo_orders:,} Orders"]
+                state_mapping = {state_options[0]: "All Regions"}
 
                 for _, row in state_agg.sort_values(by='Total_Sales', ascending=False).iterrows():
-                    st_name = str(row['Supply State']).title()
+                    st_name = str(row['_region'])
                     st_sales = row['Total_Sales']
                     st_orders = int(row['Total_Orders'])
-                    display_label = f"📍 {st_name}  •  Sales: ₹{int(round(st_sales)):,}  •  Orders: {st_orders:,}"
+                    display_label = f"📍 {st_name} · ₹{int(round(st_sales)):,} · {st_orders:,} Orders"
                     state_options.append(display_label)
-                    state_mapping[display_label] = row['Supply State']
+                    state_mapping[display_label] = row['_region']
 
-                sel_state_label = st.selectbox("Select Region (Supply State):", state_options, key="city_state_sel")
-                sel_state = state_mapping.get(sel_state_label, "All States")
+                sel_state_label = st.selectbox("Select Region:", state_options, key="city_state_sel")
+                sel_state = state_mapping.get(sel_state_label, "All Regions")
 
-                if sel_state != "All States" and 'Supply State' in city_filtered_sales.columns:
-                    city_filtered_sales = city_filtered_sales[city_filtered_sales['Supply State'] == sel_state]
+                scoped_sales = city_filtered_sales.copy()
+                if sel_state != "All Regions":
+                    scoped_sales = scoped_sales[scoped_sales['_region'] == sel_state]
 
-                # 1. Keep Region-wise City Sales and Orders above
-                st.markdown("#### 🗺️ Region-Wise City Sales & Orders Breakdown")
-                reg_city_breakdown = city_filtered_sales.groupby(['Supply State', 'Supply City'], as_index=False).agg(
-                    Orders=(_order_col_city, 'nunique') if _order_col_city else ('Supply City', 'count'),
-                    Units_Sold=('_qty', 'sum'),
-                    Total_Sales=('_gross_amt', 'sum')
+                # 1. Compact Region-Wise Sales & Orders Table (City removed)
+                st.markdown("#### 🗺️ Region-Wise Sales & Orders")
+                reg_compact = scoped_sales.groupby('_region', as_index=False).agg(
+                    Orders=(_order_col_city, 'nunique') if _order_col_city else ('_region', 'count'),
+                    Units=('_qty', 'sum'),
+                    Sales=('_gross_amt', 'sum')
                 )
-                reg_city_breakdown['AOV'] = np.where(reg_city_breakdown['Orders'] > 0, (reg_city_breakdown['Total_Sales'] / reg_city_breakdown['Orders']).round(2), 0.0)
-                reg_city_breakdown['Sales Share %'] = np.where(ov_geo_sales > 0, ((reg_city_breakdown['Total_Sales'] / ov_geo_sales) * 100).round(2), 0.0)
-                reg_city_breakdown = reg_city_breakdown.sort_values(['Supply State', 'Total_Sales'], ascending=[True, False]).rename(columns={
-                    'Supply State': 'REGION',
-                    'Supply City': 'CITY',
+                reg_compact['AOV'] = np.where(reg_compact['Orders'] > 0, (reg_compact['Sales'] / reg_compact['Orders']).round(2), 0.0)
+                reg_compact['Share %'] = np.where(ov_geo_sales > 0, ((reg_compact['Sales'] / ov_geo_sales) * 100).round(2), 0.0)
+                reg_compact = reg_compact.sort_values('Sales', ascending=False).reset_index(drop=True)
+
+                reg_tot = pd.DataFrame([{
+                    '_region': 'Grand Total',
+                    'Orders': int(reg_compact['Orders'].sum()),
+                    'Units': int(reg_compact['Units'].sum()),
+                    'Sales': round(reg_compact['Sales'].sum(), 2),
+                    'AOV': round(reg_compact['Sales'].sum() / reg_compact['Orders'].sum(), 2) if reg_compact['Orders'].sum() > 0 else 0.0,
+                    'Share %': round(reg_compact['Share %'].sum(), 2)
+                }])
+                reg_compact_disp = pd.concat([reg_compact, reg_tot], ignore_index=True).rename(columns={
+                    '_region': 'REGION',
                     'Orders': 'ORDERS',
-                    'Units_Sold': 'UNITS SOLD',
-                    'Total_Sales': 'TOTAL SALES (GROSS BILL ₹)'
+                    'Units': 'UNITS',
+                    'Sales': 'SALES (₹)',
+                    'AOV': 'AOV (₹)',
+                    'Share %': 'SHARE %'
                 })
-                render_unified_single_table(reg_city_breakdown, key_prefix="reg_city_breakdown_tab")
-                reg_city_bytes = style_and_export_pivot(reg_city_breakdown, sheet_name="Region_City_Sales")
+                render_unified_single_table(reg_compact_disp, key_prefix="reg_compact_tbl")
+                reg_bytes = style_and_export_pivot(reg_compact_disp, sheet_name="Region_Summary")
                 st.download_button(
-                    label="📥 Download Region-Wise City Sales & Orders (.xlsx)",
-                    data=reg_city_bytes,
-                    file_name=f"Region_City_Sales_{sel_city_month.replace(' ', '_')}.xlsx",
+                    label="📥 Download Region-Wise Summary (.xlsx)",
+                    data=reg_bytes,
+                    file_name=f"Region_Summary_{sel_city_month.replace(' ', '_')}.xlsx",
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    key="btn_dl_reg_city_breakdown"
+                    key="btn_dl_reg_compact"
                 )
 
-                # 2. Region -> All Variants (with Sales) -> Metrics (no City column)
-                if prod_col and qty_col and amt_col:
-                    st.markdown("#### 📦 Region-Wise Variant Sales & Metrics")
-                    variant_order = (
-                        city_filtered_sales.groupby('_variant_label')['_gross_amt']
+                # 2. Region -> Product Name -> MRP -> Compact Metrics (stacked rows below each region)
+                st.markdown("#### 📦 Region → Product → MRP Breakdown")
+                pm_grp = scoped_sales.groupby(['_region', '_clean_product', '_mrp_label', '_mrp_num'], as_index=False).agg(
+                    Orders=(_order_col_city, 'nunique') if _order_col_city else ('_clean_product', 'count'),
+                    Units=('_qty', 'sum'),
+                    Sales=('_gross_amt', 'sum')
+                )
+                pm_grp['AOV'] = np.where(pm_grp['Orders'] > 0, (pm_grp['Sales'] / pm_grp['Orders']).round(2), 0.0)
+
+                reg_sales_order = (
+                    pm_grp.groupby('_region')['Sales']
+                    .sum()
+                    .sort_values(ascending=False)
+                    .index.tolist()
+                )
+
+                stacked_rows = []
+                export_flat_rows = []
+
+                for reg_name in reg_sales_order:
+                    r_sub = pm_grp[pm_grp['_region'] == reg_name]
+                    r_sales = round(r_sub['Sales'].sum(), 2)
+                    r_orders = int(r_sub['Orders'].sum())
+                    r_units = int(r_sub['Units'].sum())
+                    r_aov = round(r_sales / r_orders, 2) if r_orders > 0 else 0.0
+
+                    # Region header summary row
+                    stacked_rows.append({
+                        'REGION / PRODUCT / MRP': f"📍 {reg_name}",
+                        'ORDERS': r_orders,
+                        'UNITS': r_units,
+                        'SALES (₹)': r_sales,
+                        'AOV (₹)': r_aov
+                    })
+
+                    prod_order = (
+                        r_sub.groupby('_clean_product')['Sales']
                         .sum()
                         .sort_values(ascending=False)
                         .index.tolist()
                     )
-                    var_pivot = (
-                        city_filtered_sales.pivot_table(
-                            index='Supply State',
-                            columns='_variant_label',
-                            values='_gross_amt',
-                            aggfunc='sum',
-                            fill_value=0.0
-                        )
-                        .reindex(columns=variant_order, fill_value=0.0)
-                    )
-                    var_pivot.columns = [f"{v} Sales (₹)" for v in var_pivot.columns]
 
-                    reg_metrics = city_filtered_sales.groupby('Supply State').agg(
-                        Orders=(_order_col_city, 'nunique') if _order_col_city else ('Supply State', 'count'),
-                        Units_Sold=(qty_col, 'sum'),
-                        Total_Sales=('_gross_amt', 'sum')
-                    )
-                    reg_metrics['AOV'] = np.where(reg_metrics['Orders'] > 0, (reg_metrics['Total_Sales'] / reg_metrics['Orders']).round(2), 0.0)
-                    reg_metrics['Sales Share %'] = np.where(ov_geo_sales > 0, ((reg_metrics['Total_Sales'] / ov_geo_sales) * 100).round(2), 0.0)
+                    for prod_name in prod_order:
+                        p_sub = r_sub[r_sub['_clean_product'] == prod_name].sort_values(by=['Sales', '_mrp_num'], ascending=[False, True])
+                        p_sales = round(p_sub['Sales'].sum(), 2)
+                        p_orders = int(p_sub['Orders'].sum())
+                        p_units = int(p_sub['Units'].sum())
+                        p_aov = round(p_sales / p_orders, 2) if p_orders > 0 else 0.0
 
-                    region_variant_matrix = pd.concat([var_pivot, reg_metrics], axis=1).reset_index()
-                    region_variant_matrix = region_variant_matrix.sort_values(by='Total_Sales', ascending=False).rename(columns={
-                        'Supply State': 'REGION',
-                        'Orders': 'ORDERS',
-                        'Units_Sold': 'UNITS SOLD',
-                        'Total_Sales': 'TOTAL SALES (₹)'
-                    })
+                        # Product row (if multiple MRPs exist, also shows product subtotal; if single MRP, still clearly structured)
+                        stacked_rows.append({
+                            'REGION / PRODUCT / MRP': f"   ▸ {prod_name}",
+                            'ORDERS': p_orders,
+                            'UNITS': p_units,
+                            'SALES (₹)': p_sales,
+                            'AOV (₹)': p_aov
+                        })
 
-                    # Grand Total row at bottom
-                    tot_row = {'REGION': 'Grand Total'}
-                    for col_c in region_variant_matrix.columns:
-                        if col_c == 'REGION':
-                            continue
-                        elif col_c == 'AOV':
-                            tot_ord = region_variant_matrix['ORDERS'].sum()
-                            tot_sal = region_variant_matrix['TOTAL SALES (₹)'].sum()
-                            tot_row[col_c] = round(tot_sal / tot_ord, 2) if tot_ord > 0 else 0.0
-                        elif col_c == 'Sales Share %':
-                            tot_row[col_c] = round(region_variant_matrix['Sales Share %'].sum(), 2)
-                        else:
-                            tot_row[col_c] = region_variant_matrix[col_c].sum()
-                    region_variant_matrix = pd.concat([region_variant_matrix, pd.DataFrame([tot_row])], ignore_index=True)
+                        for _, m_row in p_sub.iterrows():
+                            m_sales = round(float(m_row['Sales']), 2)
+                            m_orders = int(m_row['Orders'])
+                            m_units = int(m_row['Units'])
+                            m_aov = round(float(m_row['AOV']), 2)
 
-                    render_unified_single_table(region_variant_matrix, key_prefix="region_variant_matrix_tab")
-                    reg_var_bytes = style_and_export_pivot(region_variant_matrix, sheet_name="Region_Variant_Matrix")
+                            stacked_rows.append({
+                                'REGION / PRODUCT / MRP': f"       • MRP: {m_row['_mrp_label']}",
+                                'ORDERS': m_orders,
+                                'UNITS': m_units,
+                                'SALES (₹)': m_sales,
+                                'AOV (₹)': m_aov
+                            })
+
+                            export_flat_rows.append({
+                                'REGION': reg_name,
+                                'PRODUCT NAME': prod_name,
+                                'MRP': m_row['_mrp_label'],
+                                'ORDERS': m_orders,
+                                'UNITS': m_units,
+                                'SALES (₹)': m_sales,
+                                'AOV (₹)': m_aov
+                            })
+
+                # Overall Grand Total row
+                stacked_rows.append({
+                    'REGION / PRODUCT / MRP': "Grand Total",
+                    'ORDERS': int(scoped_sales[_order_col_city].nunique()) if _order_col_city else int(len(scoped_sales)),
+                    'UNITS': int(scoped_sales['_qty'].sum()),
+                    'SALES (₹)': round(float(scoped_sales['_gross_amt'].sum()), 2),
+                    'AOV (₹)': round(
+                        float(scoped_sales['_gross_amt'].sum()) / (int(scoped_sales[_order_col_city].nunique()) if _order_col_city else max(len(scoped_sales), 1)),
+                        2
+                    ) if len(scoped_sales) > 0 else 0.0
+                })
+
+                stacked_df = pd.DataFrame(stacked_rows)
+                render_unified_single_table(stacked_df, key_prefix="region_prod_mrp_stacked")
+
+                if export_flat_rows:
+                    flat_export_df = pd.DataFrame(export_flat_rows)
+                    flat_bytes = style_and_export_pivot(flat_export_df, sheet_name="Region_Product_MRP")
                     st.download_button(
-                        label="📥 Download Region-Wise Variant Sales & Metrics (.xlsx)",
-                        data=reg_var_bytes,
-                        file_name=f"Region_Variant_Metrics_{sel_city_month.replace(' ', '_')}.xlsx",
+                        label="📥 Download Region → Product → MRP Table (.xlsx)",
+                        data=flat_bytes,
+                        file_name=f"Region_Product_MRP_{sel_city_month.replace(' ', '_')}.xlsx",
                         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        key="btn_dl_reg_var_matrix"
+                        key="btn_dl_reg_prod_mrp"
                     )
-                    
-                    st.markdown("---")
-                    st.markdown("#### 🥧 Top 5 States & Top 5 Cities Contribution to Overall Sales & Orders (with AOV)")
-                    
-                    state_contrib = state_agg[state_agg['Total_Sales'] > 0].sort_values(by='Total_Sales', ascending=False).head(5).copy()
-                    state_contrib['Supply State'] = state_contrib['Supply State'].astype(str).str.title()
-                    state_contrib['AOV'] = state_contrib.apply(lambda r: round(r['Total_Sales'] / r['Total_Orders'], 2) if r['Total_Orders'] > 0 else 0.0, axis=1)
 
-                    full_city_agg = month_filtered_sales.groupby('Supply City').agg(
+                st.markdown("---")
+                st.markdown("#### 🥧 Top 5 States & Top 5 Cities Contribution to Overall Sales & Orders (with AOV)")
+
+                state_contrib = state_agg[state_agg['Total_Sales'] > 0].sort_values(by='Total_Sales', ascending=False).head(5).copy()
+                state_contrib['AOV'] = state_contrib.apply(lambda r: round(r['Total_Sales'] / r['Total_Orders'], 2) if r['Total_Orders'] > 0 else 0.0, axis=1)
+
+                if city_col:
+                    full_city_agg = month_filtered_sales.groupby(city_col).agg(
                         Total_Sales=('_gross_amt', 'sum'),
-                        Total_Orders=(_order_col_city, 'nunique') if _order_col_city else ('Supply City', 'count')
+                        Total_Orders=(_order_col_city, 'nunique') if _order_col_city else (city_col, 'count')
                     ).reset_index()
                     city_contrib = full_city_agg[full_city_agg['Total_Sales'] > 0].sort_values(by='Total_Sales', ascending=False).head(5).copy()
-                    city_contrib['Supply City'] = city_contrib['Supply City'].astype(str).str.title()
+                    city_contrib[city_col] = city_contrib[city_col].astype(str).str.title()
                     city_contrib['AOV'] = city_contrib.apply(lambda r: round(r['Total_Sales'] / r['Total_Orders'], 2) if r['Total_Orders'] > 0 else 0.0, axis=1)
-
-                    col_p1, col_p2 = st.columns(2)
-                    
-                    with col_p1:
-                        if not state_contrib.empty:
-                            fig_state_pie = px.pie(
-                                state_contrib,
-                                names='Supply State',
-                                values='Total_Sales',
-                                title=f'Top 5 States Contribution (₹)',
-                                color_discrete_sequence=['#33546D', '#5B7F95', '#7FA3B8', '#A8C0D1', '#D3DEE6']
-                            )
-                            fig_state_pie.update_traces(
-                                textposition='inside', 
-                                textinfo='percent+label',
-                                hovertemplate='<b>State:</b> %{label}<br><b>Sales:</b> ₹%{value:,.2f}<br><b>Orders:</b> %{customdata[0]:,}<br><b>AOV:</b> ₹%{customdata[1]:,.2f}<br><b>Share:</b> %{percent}<extra></extra>',
-                                customdata=np.stack((state_contrib['Total_Orders'], state_contrib['AOV']), axis=-1)
-                            )
-                            fig_state_pie.update_layout(
-                                template='plotly_white',
-                                height=400,
-                                font=dict(family='Arial, sans-serif', color='#29465B')
-                            )
-                            st.plotly_chart(fig_state_pie, use_container_width=True)
-
-                    with col_p2:
-                        if not city_contrib.empty:
-                            fig_city_pie = px.pie(
-                                city_contrib,
-                                names='Supply City',
-                                values='Total_Sales',
-                                title=f'Top 5 Cities Contribution (₹)',
-                                color_discrete_sequence=['#2F5D62', '#4A7A7E', '#6B9A9E', '#93B8BB', '#C2D8DA']
-                            )
-                            fig_city_pie.update_traces(
-                                textposition='inside', 
-                                textinfo='percent+label',
-                                hovertemplate='<b>City:</b> %{label}<br><b>Sales:</b> ₹%{value:,.2f}<br><b>Orders:</b> %{customdata[0]:,}<br><b>AOV:</b> ₹%{customdata[1]:,.2f}<br><b>Share:</b> %{percent}<extra></extra>',
-                                customdata=np.stack((city_contrib['Total_Orders'], city_contrib['AOV']), axis=-1)
-                            )
-                            fig_city_pie.update_layout(
-                                template='plotly_white',
-                                height=400,
-                                font=dict(family='Arial, sans-serif', color='#29465B')
-                            )
-                            st.plotly_chart(fig_city_pie, use_container_width=True)
                 else:
-                    st.info("Required product/sales columns not found in sales report.")
+                    city_contrib = pd.DataFrame()
+
+                col_p1, col_p2 = st.columns(2)
+
+                with col_p1:
+                    if not state_contrib.empty:
+                        fig_state_pie = px.pie(
+                            state_contrib,
+                            names='_region',
+                            values='Total_Sales',
+                            title='Top 5 States Contribution (₹)',
+                            color_discrete_sequence=['#33546D', '#5B7F95', '#7FA3B8', '#A8C0D1', '#D3DEE6']
+                        )
+                        fig_state_pie.update_traces(
+                            textposition='inside',
+                            textinfo='percent+label',
+                            hovertemplate='<b>State:</b> %{label}<br><b>Sales:</b> ₹%{value:,.2f}<br><b>Orders:</b> %{customdata[0]:,}<br><b>AOV:</b> ₹%{customdata[1]:,.2f}<br><b>Share:</b> %{percent}<extra></extra>',
+                            customdata=np.stack((state_contrib['Total_Orders'], state_contrib['AOV']), axis=-1)
+                        )
+                        fig_state_pie.update_layout(
+                            template='plotly_white',
+                            height=400,
+                            font=dict(family='Arial, sans-serif', color='#29465B')
+                        )
+                        st.plotly_chart(fig_state_pie, use_container_width=True)
+
+                with col_p2:
+                    if not city_contrib.empty:
+                        fig_city_pie = px.pie(
+                            city_contrib,
+                            names=city_col,
+                            values='Total_Sales',
+                            title='Top 5 Cities Contribution (₹)',
+                            color_discrete_sequence=['#2F5D62', '#4A7A7E', '#6B9A9E', '#93B8BB', '#C2D8DA']
+                        )
+                        fig_city_pie.update_traces(
+                            textposition='inside',
+                            textinfo='percent+label',
+                            hovertemplate='<b>City:</b> %{label}<br><b>Sales:</b> ₹%{value:,.2f}<br><b>Orders:</b> %{customdata[0]:,}<br><b>AOV:</b> ₹%{customdata[1]:,.2f}<br><b>Share:</b> %{percent}<extra></extra>',
+                            customdata=np.stack((city_contrib['Total_Orders'], city_contrib['AOV']), axis=-1)
+                        )
+                        fig_city_pie.update_layout(
+                            template='plotly_white',
+                            height=400,
+                            font=dict(family='Arial, sans-serif', color='#29465B')
+                        )
+                        st.plotly_chart(fig_city_pie, use_container_width=True)
             else:
                 st.info("Please upload a Sales Report to view Region Level Overview.")
 
@@ -1803,7 +1862,6 @@ if uploaded_files:
             st.subheader("🎯 Ad Type Performance & Interactive Campaign Drilldown")
             ad_drill_df = filtered_df.copy()
 
-            # Classify Manual vs Recommendation vs Other ad types
             _mt_series = ad_drill_df[match_col].fillna("").astype(str).str.strip() if (match_col and match_col in ad_drill_df.columns) else pd.Series("", index=ad_drill_df.index)
             _tt_series = ad_drill_df[target_col].fillna("").astype(str).str.strip() if (target_col and target_col in ad_drill_df.columns) else pd.Series("", index=ad_drill_df.index)
             _tb_series = ad_drill_df['Tab Name'].fillna("").astype(str).str.strip() if 'Tab Name' in ad_drill_df.columns else pd.Series("", index=ad_drill_df.index)
@@ -1932,7 +1990,6 @@ if uploaded_files:
         
         ads_dump_df = final_df.copy()
         
-        # --- CLEAN CALENDAR-SORTED RELATIVE MONTH NUMBERING ---
         def build_calendar_sorted_month_map(dt_series_list):
             all_valid_dates = pd.concat(dt_series_list).dropna().unique()
             if len(all_valid_dates) == 0:
@@ -2010,8 +2067,8 @@ if uploaded_files:
             'Direct ATC': ads_dump_df['_direct_atc'],
             'Indirect ATC': ads_dump_df['_indirect_atc'],
             'New Users': safe_get_col(ads_dump_df, ['New Users']),
-            'Direct Sales': safe_get_col(ads_dump_df, ['Direct Sales']),
-            'Indirect Sales': safe_get_col(ads_dump_df, ['Indirect Sales']),
+            'Direct Sales': ads_dump_df['_direct_sales'],
+            'Indirect Sales': ads_dump_df['_indirect_sales'],
             'Direct Quantities Sold': ads_dump_df['_direct_orders'],
             'Indirect Quantities Sold': ads_dump_df['_indirect_orders'],
             'Estimated Budget Consumed': ads_dump_df['_budget_consumed'],
@@ -2063,7 +2120,6 @@ if uploaded_files:
             columns=[c for c in final_df.columns if c.startswith('_') or c in ['Ad Type Combined', 'Asset_Clean']], errors='ignore'
         )
 
-        # Classify rows in final_ads_dump_export for dedicated Recommendation Ads Dump & Manual Ads Dump
         _ads_mt = final_ads_dump_export['Match Type'].fillna('').astype(str).str.lower()
         _ads_tt = final_ads_dump_export['Targeting Type'].fillna('').astype(str).str.lower()
         _ads_at = final_ads_dump_export['Ad type'].fillna('').astype(str).str.lower()
@@ -2075,7 +2131,6 @@ if uploaded_files:
         rec_ads_dump_export = final_ads_dump_export[_is_rec_row].copy()
         manual_ads_dump_export = final_ads_dump_export[_is_man_row].copy()
 
-        # Build Category Dump (combines Sales Category and/or Ads Category if available)
         category_dump_frames = []
         if not final_overall_dump_export.empty and 'category' in final_overall_dump_export.columns:
             valid_sales_cat = final_overall_dump_export[final_overall_dump_export['category'].notna() & (final_overall_dump_export['category'].astype(str).str.strip() != '')].copy()
