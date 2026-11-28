@@ -1020,13 +1020,13 @@ if uploaded_files:
             res_df = res_df[[c for c in desired_col_order if c in res_df.columns]]
 
             total_sales_sum = res_df['Sales'].sum() if 'Sales' in res_df.columns else 0.0
-            total_orders_sum = res_df['Orders'].sum() if 'Orders' in res_df.columns else 0
+            total_orders_sum = res_df['Orders'].sum() if 'Orders' in res_df.columns else 0.0
             total_spends_sum = res_df['Spend'].sum() if 'Spend' in res_df.columns else 0.0
             total_ov_sales = res_df['OV Sales'].sum() if 'OV Sales' in res_df.columns else 0.0
-            total_qty = res_df['Qty Sold'].sum() if 'Qty Sold' in res_df.columns else 0
-            total_tot_orders = res_df['Total Orders'].sum() if 'Total Orders' in res_df.columns else 0
-            total_atc_sum = res_df['ATC'].sum() if 'ATC' in res_df.columns else 0
-            total_imp_sum = res_df['Impressions'].sum() if 'Impressions' in res_df.columns else 0
+            total_qty = res_df['Qty Sold'].sum() if 'Qty Sold' in res_df.columns else 0.0
+            total_tot_orders = res_df['Total Orders'].sum() if 'Total Orders' in res_df.columns else 0.0
+            total_atc_sum = res_df['ATC'].sum() if 'ATC' in res_df.columns else 0.0
+            total_imp_sum = res_df['Impressions'].sum() if 'Impressions' in res_df.columns else 0.0
             avg_cpm = round((total_spends_sum / total_imp_sum) * 1000, 2) if total_imp_sum > 0 else 0.0
             avg_roas = round(total_sales_sum / total_spends_sum, 2) if total_spends_sum > 0 else 0.0
             avg_acos = round((total_spends_sum / total_sales_sum) * 100, 2) if total_sales_sum > 0 else 0.0
@@ -1136,14 +1136,64 @@ if uploaded_files:
 
         st.divider()
 
+        def _compute_ad_perf_rows(df_sub, group_col, label_col="ITEM"):
+            if df_sub.empty or group_col not in df_sub.columns:
+                return pd.DataFrame()
+            rows = []
+            for key_val, g in df_sub.groupby(group_col, dropna=False):
+                lbl = str(key_val).strip() if pd.notna(key_val) and str(key_val).strip() != "" else "Unspecified"
+                imp = g['_impressions'].sum()
+                atc = g['_atc'].sum()
+                ords = int(g['_orders'].sum())
+                spends = round(g['_budget_consumed'].sum(), 2)
+                sales = round(g['_sales'].sum(), 2)
+                cpm = round((spends / imp) * 1000, 2) if imp > 0 else 0.0
+                roas = round(sales / spends, 2) if spends > 0 else 0.0
+                acos = round((spends / sales) * 100, 2) if sales > 0 else 0.0
+                rows.append({
+                    label_col: lbl,
+                    'Impressions': int(imp),
+                    'CPM': cpm,
+                    'ATC': int(atc),
+                    'Spends': spends,
+                    'Ad Sales': sales,
+                    'Ad ROAS': roas,
+                    'Ad Orders': ords,
+                    'ACOS': f"{acos:.2f}%"
+                })
+            res = pd.DataFrame(rows)
+            if not res.empty:
+                res = res.sort_values(by='Spends', ascending=False).reset_index(drop=True)
+                tot_imp = int(res['Impressions'].sum())
+                tot_atc = int(res['ATC'].sum())
+                tot_ords = int(res['Ad Orders'].sum())
+                tot_spends = round(res['Spends'].sum(), 2)
+                tot_sales = round(res['Ad Sales'].sum(), 2)
+                tot_cpm = round((tot_spends / tot_imp) * 1000, 2) if tot_imp > 0 else 0.0
+                tot_roas = round(tot_sales / tot_spends, 2) if tot_spends > 0 else 0.0
+                tot_acos = round((tot_spends / tot_sales) * 100, 2) if tot_sales > 0 else 0.0
+                res = pd.concat([res, pd.DataFrame([{
+                    label_col: "Grand Total",
+                    'Impressions': tot_imp,
+                    'CPM': tot_cpm,
+                    'ATC': tot_atc,
+                    'Spends': tot_spends,
+                    'Ad Sales': tot_sales,
+                    'Ad ROAS': tot_roas,
+                    'Ad Orders': tot_ords,
+                    'ACOS': f"{tot_acos:.2f}%"
+                }])], ignore_index=True)
+            return res
+
         st.markdown("### 📑 Navigation & Performance Breakdown")
         
-        main_tab1, main_tab2, main_tab3, main_tab4, main_tab5 = st.tabs([
+        main_tab1, main_tab2, main_tab3, main_tab4, main_tab5, main_tab6 = st.tabs([
             "📄 Raw Files Preview",
             "📌 Consolidated Master",
             "📊 Comparison Tables (MoM)",
             "📅 Daily Tracker",
-            "📍 City Level"
+            "📍 City Level",
+            "🎯 Ad Type & Campaign Drilldown"
         ])
 
         with main_tab1:
@@ -1168,6 +1218,14 @@ if uploaded_files:
                             {'selector': 'td', 'props': [('text-align', 'center'), ('vertical-align', 'middle')]}
                         ])
                         st.dataframe(raw_styled, use_container_width=True, hide_index=True)
+                        raw_sheet_bytes = convert_dataframe_to_excel_download(sheets[selected_sheet], sheet_name=selected_sheet)
+                        st.download_button(
+                            label=f"📥 Download {selected_sheet} (.xlsx)",
+                            data=raw_sheet_bytes,
+                            file_name=f"{os.path.splitext(selected_file_name)[0]}_{selected_sheet}.xlsx",
+                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            key="btn_dl_raw_sheet_inspector"
+                        )
 
             with raw_sub_tab2:
                 st.markdown("#### 🎯 Ads Campaign Raw Data Filter & Overview")
@@ -1273,6 +1331,14 @@ if uploaded_files:
                 {'selector': 'td', 'props': [('text-align', 'center'), ('vertical-align', 'middle')]}
             ])
             st.dataframe(master_styled, use_container_width=True, hide_index=True)
+            master_preview_bytes = convert_dataframe_to_excel_download(preview_clean_df, sheet_name="Consolidated_Master")
+            st.download_button(
+                label="📥 Download Consolidated Master Table (.xlsx)",
+                data=master_preview_bytes,
+                file_name="Consolidated_Master_Table.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key="btn_dl_consolidated_master_tab"
+            )
 
         with main_tab3:
             st.subheader("📊 Month-on-Month Comparison Tables")
@@ -1497,10 +1563,10 @@ if uploaded_files:
                 st.info("Please upload a Sales Report to view the Daily Tracker.")
 
         with main_tab5:
-            st.subheader("📍 City Level Overview & Regional SKU Performance")
+            st.subheader("📍 Region Level Overview & Variant Performance")
             if has_sales_data:
                 sales_months_avail = ["All Months"] + sorted(master_sales_df['Month'].dropna().unique().tolist(), key=lambda x: MONTH_ORDER_ASC.get(str(x).strip().upper(), 99))
-                sel_city_month = st.selectbox("Select Month for City View:", sales_months_avail, key="city_month_filter")
+                sel_city_month = st.selectbox("Select Month for Region View:", sales_months_avail, key="city_month_filter")
 
                 city_filtered_sales = master_sales_df.copy()
                 if sel_city_month != "All Months":
@@ -1538,6 +1604,8 @@ if uploaded_files:
                 else:
                     city_filtered_sales['_variant_mrp'] = "N/A"
 
+                city_filtered_sales['_variant_label'] = city_filtered_sales['_clean_product'] + " (" + city_filtered_sales['_variant_mrp'] + ")"
+
                 # Overall Geographic Summary KPIs above breakdowns
                 ov_geo_sales = city_filtered_sales['_gross_amt'].sum()
                 ov_geo_orders = count_orders(city_filtered_sales)
@@ -1561,7 +1629,7 @@ if uploaded_files:
                 all_states_total_sales = city_filtered_sales['_gross_amt'].sum()
                 all_states_total_orders = count_orders(city_filtered_sales)
 
-                state_options = [f"🌐 All States  •  Sales: ₹{int(round(all_states_total_sales)):,}  •  Orders: {all_states_total_orders:,}"]
+                state_options = [f"🌐 All Regions  •  Sales: ₹{int(round(all_states_total_sales)):,}  •  Orders: {all_states_total_orders:,}"]
                 state_mapping = {state_options[0]: "All States"}
 
                 for _, row in state_agg.sort_values(by='Total_Sales', ascending=False).iterrows():
@@ -1572,39 +1640,14 @@ if uploaded_files:
                     state_options.append(display_label)
                     state_mapping[display_label] = row['Supply State']
 
-                sel_state_label = st.selectbox("Select Supply State (Min 1 Unit Sold):", state_options, key="city_state_sel")
+                sel_state_label = st.selectbox("Select Region (Supply State):", state_options, key="city_state_sel")
                 sel_state = state_mapping.get(sel_state_label, "All States")
 
                 if sel_state != "All States" and 'Supply State' in city_filtered_sales.columns:
                     city_filtered_sales = city_filtered_sales[city_filtered_sales['Supply State'] == sel_state]
 
-                city_agg = city_filtered_sales.groupby('Supply City').agg(
-                    Total_Sales=('_gross_amt', 'sum'),
-                    Total_Orders=(_order_col_city, 'nunique') if _order_col_city else ('Supply City', 'count')
-                ).reset_index()
-
-                all_cities_total_sales = city_filtered_sales['_gross_amt'].sum()
-                all_cities_total_orders = count_orders(city_filtered_sales)
-
-                city_options = [f"🌐 All Cities  •  Sales: ₹{int(round(all_cities_total_sales)):,}  •  Orders: {all_cities_total_orders:,}"]
-                city_mapping = {city_options[0]: "All Cities"}
-
-                for _, row in city_agg.sort_values(by='Total_Sales', ascending=False).iterrows():
-                    c_name = str(row['Supply City']).title()
-                    c_sales = row['Total_Sales']
-                    c_orders = int(row['Total_Orders'])
-                    display_label = f"🏙️ {c_name}  •  Sales: ₹{int(round(c_sales)):,}  •  Orders: {c_orders:,}"
-                    city_options.append(display_label)
-                    city_mapping[display_label] = row['Supply City']
-
-                sel_city_label = st.selectbox("Select Supply City (Min 1 Unit Sold):", city_options, key="city_city_sel")
-                sel_city = city_mapping.get(sel_city_label, "All Cities")
-
-                if sel_city != "All Cities" and 'Supply City' in city_filtered_sales.columns:
-                    city_filtered_sales = city_filtered_sales[city_filtered_sales['Supply City'] == sel_city]
-
-                # Region -> City Breakdown Table
-                st.markdown("#### 🗺️ Region → City Sales & Orders Breakdown")
+                # 1. Keep Region-wise City Sales and Orders above
+                st.markdown("#### 🗺️ Region-Wise City Sales & Orders Breakdown")
                 reg_city_breakdown = city_filtered_sales.groupby(['Supply State', 'Supply City'], as_index=False).agg(
                     Orders=(_order_col_city, 'nunique') if _order_col_city else ('Supply City', 'count'),
                     Units_Sold=('_qty', 'sum'),
@@ -1612,7 +1655,7 @@ if uploaded_files:
                 )
                 reg_city_breakdown['AOV'] = np.where(reg_city_breakdown['Orders'] > 0, (reg_city_breakdown['Total_Sales'] / reg_city_breakdown['Orders']).round(2), 0.0)
                 reg_city_breakdown['Sales Share %'] = np.where(ov_geo_sales > 0, ((reg_city_breakdown['Total_Sales'] / ov_geo_sales) * 100).round(2), 0.0)
-                reg_city_breakdown = reg_city_breakdown.sort_values('Total_Sales', ascending=False).rename(columns={
+                reg_city_breakdown = reg_city_breakdown.sort_values(['Supply State', 'Total_Sales'], ascending=[True, False]).rename(columns={
                     'Supply State': 'REGION',
                     'Supply City': 'CITY',
                     'Orders': 'ORDERS',
@@ -1620,24 +1663,76 @@ if uploaded_files:
                     'Total_Sales': 'TOTAL SALES (GROSS BILL ₹)'
                 })
                 render_unified_single_table(reg_city_breakdown, key_prefix="reg_city_breakdown_tab")
+                reg_city_bytes = style_and_export_pivot(reg_city_breakdown, sheet_name="Region_City_Sales")
+                st.download_button(
+                    label="📥 Download Region-Wise City Sales & Orders (.xlsx)",
+                    data=reg_city_bytes,
+                    file_name=f"Region_City_Sales_{sel_city_month.replace(' ', '_')}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    key="btn_dl_reg_city_breakdown"
+                )
 
-                # Product + MRP Variant Breakdown Table
+                # 2. Region -> All Variants (with Sales) -> Metrics (no City column)
                 if prod_col and qty_col and amt_col:
-                    st.markdown("#### 📦 Product & MRP Variant Performance")
-                    prod_agg = city_filtered_sales.groupby(['_clean_product', '_variant_mrp'], as_index=False).agg(
-                        Orders=(_order_col_city, 'nunique') if _order_col_city else ('_clean_product', 'count'),
-                        Units_Sold=(qty_col, 'sum'),
-                        Total_Sales=(amt_col, 'sum')
-                    ).sort_values(by='Total_Sales', ascending=False)
+                    st.markdown("#### 📦 Region-Wise Variant Sales & Metrics")
+                    variant_order = (
+                        city_filtered_sales.groupby('_variant_label')['_gross_amt']
+                        .sum()
+                        .sort_values(ascending=False)
+                        .index.tolist()
+                    )
+                    var_pivot = (
+                        city_filtered_sales.pivot_table(
+                            index='Supply State',
+                            columns='_variant_label',
+                            values='_gross_amt',
+                            aggfunc='sum',
+                            fill_value=0.0
+                        )
+                        .reindex(columns=variant_order, fill_value=0.0)
+                    )
+                    var_pivot.columns = [f"{v} Sales (₹)" for v in var_pivot.columns]
 
-                    prod_agg = prod_agg.rename(columns={
-                        '_clean_product': 'PRODUCT NAME',
-                        '_variant_mrp': 'VARIANT (MRP)',
+                    reg_metrics = city_filtered_sales.groupby('Supply State').agg(
+                        Orders=(_order_col_city, 'nunique') if _order_col_city else ('Supply State', 'count'),
+                        Units_Sold=(qty_col, 'sum'),
+                        Total_Sales=('_gross_amt', 'sum')
+                    )
+                    reg_metrics['AOV'] = np.where(reg_metrics['Orders'] > 0, (reg_metrics['Total_Sales'] / reg_metrics['Orders']).round(2), 0.0)
+                    reg_metrics['Sales Share %'] = np.where(ov_geo_sales > 0, ((reg_metrics['Total_Sales'] / ov_geo_sales) * 100).round(2), 0.0)
+
+                    region_variant_matrix = pd.concat([var_pivot, reg_metrics], axis=1).reset_index()
+                    region_variant_matrix = region_variant_matrix.sort_values(by='Total_Sales', ascending=False).rename(columns={
+                        'Supply State': 'REGION',
                         'Orders': 'ORDERS',
                         'Units_Sold': 'UNITS SOLD',
-                        'Total_Sales': 'TOTAL SALES AMOUNT (₹)'
+                        'Total_Sales': 'TOTAL SALES (₹)'
                     })
-                    render_unified_single_table(prod_agg, key_prefix="city_prod_variant_tab")
+
+                    # Grand Total row at bottom
+                    tot_row = {'REGION': 'Grand Total'}
+                    for col_c in region_variant_matrix.columns:
+                        if col_c == 'REGION':
+                            continue
+                        elif col_c == 'AOV':
+                            tot_ord = region_variant_matrix['ORDERS'].sum()
+                            tot_sal = region_variant_matrix['TOTAL SALES (₹)'].sum()
+                            tot_row[col_c] = round(tot_sal / tot_ord, 2) if tot_ord > 0 else 0.0
+                        elif col_c == 'Sales Share %':
+                            tot_row[col_c] = round(region_variant_matrix['Sales Share %'].sum(), 2)
+                        else:
+                            tot_row[col_c] = region_variant_matrix[col_c].sum()
+                    region_variant_matrix = pd.concat([region_variant_matrix, pd.DataFrame([tot_row])], ignore_index=True)
+
+                    render_unified_single_table(region_variant_matrix, key_prefix="region_variant_matrix_tab")
+                    reg_var_bytes = style_and_export_pivot(region_variant_matrix, sheet_name="Region_Variant_Matrix")
+                    st.download_button(
+                        label="📥 Download Region-Wise Variant Sales & Metrics (.xlsx)",
+                        data=reg_var_bytes,
+                        file_name=f"Region_Variant_Metrics_{sel_city_month.replace(' ', '_')}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        key="btn_dl_reg_var_matrix"
+                    )
                     
                     st.markdown("---")
                     st.markdown("#### 🥧 Top 5 States & Top 5 Cities Contribution to Overall Sales & Orders (with AOV)")
@@ -1702,7 +1797,135 @@ if uploaded_files:
                 else:
                     st.info("Required product/sales columns not found in sales report.")
             else:
-                st.info("Please upload a Sales Report to view City Level Overview.")
+                st.info("Please upload a Sales Report to view Region Level Overview.")
+
+        with main_tab6:
+            st.subheader("🎯 Ad Type Performance & Interactive Campaign Drilldown")
+            ad_drill_df = filtered_df.copy()
+
+            # Classify Manual vs Recommendation vs Other ad types
+            _mt_series = ad_drill_df[match_col].fillna("").astype(str).str.strip() if (match_col and match_col in ad_drill_df.columns) else pd.Series("", index=ad_drill_df.index)
+            _tt_series = ad_drill_df[target_col].fillna("").astype(str).str.strip() if (target_col and target_col in ad_drill_df.columns) else pd.Series("", index=ad_drill_df.index)
+            _tb_series = ad_drill_df['Tab Name'].fillna("").astype(str).str.strip() if 'Tab Name' in ad_drill_df.columns else pd.Series("", index=ad_drill_df.index)
+
+            def _classify_ad_bucket(idx):
+                m_low = str(_mt_series.loc[idx]).lower()
+                t_low = str(_tt_series.loc[idx]).lower()
+                b_low = str(_tb_series.loc[idx]).lower()
+                asset_val = str(ad_drill_df.loc[idx, 'Asset_Clean']) if 'Asset_Clean' in ad_drill_df.columns else "Non-Recommendation"
+                if "manual" in m_low or "manual" in t_low or "keyword" in b_low or "product_listing" in b_low:
+                    return "Manual Ads"
+                if "recommend" in m_low or "recommend" in t_low or asset_val != "Non-Recommendation":
+                    return "Recommendation Ads"
+                return str(_mt_series.loc[idx]).title() if _mt_series.loc[idx] else "Other Ads"
+
+            ad_drill_df['_ad_bucket'] = [_classify_ad_bucket(i) for i in ad_drill_df.index]
+
+            sub_dt1, sub_dt2 = st.tabs([
+                "📢 Ad Type Performance (Manual & Recommendation)",
+                "🧭 Campaign Drilldown (Keywords & Recommendation Assets)"
+            ])
+
+            with sub_dt1:
+                st.markdown("#### 1. Manual Ads Performance")
+                manual_df = ad_drill_df[ad_drill_df['_ad_bucket'] == "Manual Ads"]
+                if not manual_df.empty:
+                    manual_tbl = _compute_ad_perf_rows(manual_df, '_ad_bucket', label_col="AD TYPE")
+                    render_unified_single_table(manual_tbl, key_prefix="manual_ads_perf_tbl")
+                else:
+                    st.info("No Manual Ads rows found for the selected month filter.")
+
+                st.markdown("#### 2. Recommendation Ads Overall Performance")
+                rec_df = ad_drill_df[ad_drill_df['_ad_bucket'] == "Recommendation Ads"]
+                if not rec_df.empty:
+                    rec_overall_tbl = _compute_ad_perf_rows(rec_df, '_ad_bucket', label_col="AD TYPE")
+                    render_unified_single_table(rec_overall_tbl, key_prefix="rec_ads_overall_tbl")
+
+                    st.markdown("##### 🧩 Recommendation Ads — Asset-Wise Breakdown")
+                    asset_wise_tbl = _compute_ad_perf_rows(rec_df, 'Asset_Clean', label_col="ASSET")
+                    render_unified_single_table(asset_wise_tbl, key_prefix="rec_ads_asset_wise_tbl")
+                else:
+                    st.info("No Recommendation Ads rows found for the selected month filter.")
+
+                other_buckets = [b for b in ad_drill_df['_ad_bucket'].unique() if b not in ["Manual Ads", "Recommendation Ads"]]
+                if other_buckets:
+                    st.markdown("#### 3. Other Ad Types Performance")
+                    other_df = ad_drill_df[ad_drill_df['_ad_bucket'].isin(other_buckets)]
+                    other_tbl = _compute_ad_perf_rows(other_df, '_ad_bucket', label_col="AD TYPE")
+                    render_unified_single_table(other_tbl, key_prefix="other_ads_perf_tbl")
+
+                ad_type_export_sheets = {}
+                if not manual_df.empty:
+                    ad_type_export_sheets["Manual_Ads"] = manual_tbl
+                if not rec_df.empty:
+                    ad_type_export_sheets["Recommendation_Overall"] = rec_overall_tbl
+                    ad_type_export_sheets["Recommendation_Assets"] = asset_wise_tbl
+                if other_buckets:
+                    ad_type_export_sheets["Other_Ad_Types"] = other_tbl
+                if ad_type_export_sheets:
+                    ad_type_bytes = export_compact_mom_workbook(ad_type_export_sheets)
+                    st.download_button(
+                        label="📥 Download Ad Type & Asset Performance (.xlsx)",
+                        data=ad_type_bytes,
+                        file_name=f"Ad_Type_Performance_{selected_month.replace(' ', '_')}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        key="btn_dl_ad_type_subtab"
+                    )
+
+            with sub_dt2:
+                st.markdown("#### Campaign-Wise Overview")
+                camp_col_drill = next((c for c in ['Campaign Name', 'Campaign', 'CampaignId', 'Campaign ID'] if c in ad_drill_df.columns), None)
+                kw_col_drill = next((c for c in ['Search Term', 'Keyword', 'Targeting Value'] if c in ad_drill_df.columns), None)
+
+                if camp_col_drill:
+                    camp_overview_tbl = _compute_ad_perf_rows(ad_drill_df, camp_col_drill, label_col="CAMPAIGN NAME")
+                    render_unified_single_table(camp_overview_tbl, key_prefix="camp_drill_overview_tbl")
+
+                    camp_choices = [
+                        x for x in camp_overview_tbl['CAMPAIGN NAME'].tolist()
+                        if x != "Grand Total"
+                    ]
+                    sel_drill_camp = st.selectbox(
+                        "Click / Select a Campaign to Inspect Details:",
+                        options=camp_choices,
+                        key="sel_drill_campaign_box"
+                    )
+
+                    if sel_drill_camp:
+                        c_sub = ad_drill_df[ad_drill_df[camp_col_drill].astype(str).str.strip() == sel_drill_camp]
+                        st.markdown(f"##### 🔎 Expanded View for Campaign: **{sel_drill_camp}**")
+
+                        if kw_col_drill:
+                            st.markdown("**Keyword / Search Term Breakdown**")
+                            kw_exp_tbl = _compute_ad_perf_rows(c_sub, kw_col_drill, label_col="KEYWORD")
+                            if not kw_exp_tbl.empty:
+                                render_unified_single_table(kw_exp_tbl, key_prefix="camp_exp_kw_tbl")
+                            else:
+                                st.info("No keyword rows for this campaign.")
+                        else:
+                            st.info("No keyword/search term column found in the uploaded report.")
+
+                        c_rec_sub = c_sub[c_sub['_ad_bucket'] == "Recommendation Ads"]
+                        if not c_rec_sub.empty:
+                            st.markdown("**Recommendation Asset-Level Breakdown (Expanded)**")
+                            c_asset_tbl = _compute_ad_perf_rows(c_rec_sub, 'Asset_Clean', label_col="ASSET")
+                            render_unified_single_table(c_asset_tbl, key_prefix="camp_exp_rec_asset_tbl")
+
+                        drill_export_sheets = {"Campaign_Overview": camp_overview_tbl}
+                        if kw_col_drill and not kw_exp_tbl.empty:
+                            drill_export_sheets["Campaign_Keywords"] = kw_exp_tbl
+                        if not c_rec_sub.empty and not c_asset_tbl.empty:
+                            drill_export_sheets["Campaign_Rec_Assets"] = c_asset_tbl
+                        drill_bytes = export_compact_mom_workbook(drill_export_sheets)
+                        st.download_button(
+                            label="📥 Download Campaign & Expanded Drilldown (.xlsx)",
+                            data=drill_bytes,
+                            file_name=f"Campaign_Drilldown_{sel_drill_camp.replace(' ', '_')[:25]}.xlsx",
+                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            key="btn_dl_campaign_drilldown_subtab"
+                        )
+                else:
+                    st.info("Campaign Name column not found in uploaded ad data.")
 
         st.markdown("---")
         st.subheader("💾 Download Consolidated Master Workbook & Dumps")
@@ -1840,20 +2063,85 @@ if uploaded_files:
             columns=[c for c in final_df.columns if c.startswith('_') or c in ['Ad Type Combined', 'Asset_Clean']], errors='ignore'
         )
 
+        # Classify rows in final_ads_dump_export for dedicated Recommendation Ads Dump & Manual Ads Dump
+        _ads_mt = final_ads_dump_export['Match Type'].fillna('').astype(str).str.lower()
+        _ads_tt = final_ads_dump_export['Targeting Type'].fillna('').astype(str).str.lower()
+        _ads_at = final_ads_dump_export['Ad type'].fillna('').astype(str).str.lower()
+        _ads_as = final_ads_dump_export['Asset'].fillna('').astype(str).str.strip()
+        _has_asset = ~_ads_as.isin(['', 'nan', 'None', 'NA', 'N/A', '#-NA', 'Non-Recommendation'])
+        _is_rec_row = _ads_mt.str.contains('recommend') | _ads_tt.str.contains('recommend') | _ads_at.str.contains('recommend') | _has_asset
+        _is_man_row = (_ads_mt.str.contains('manual') | _ads_tt.str.contains('manual') | _ads_at.str.contains('manual') | _ads_at.str.contains('keyword') | _ads_at.str.contains('product_listing')) & (~_is_rec_row)
+
+        rec_ads_dump_export = final_ads_dump_export[_is_rec_row].copy()
+        manual_ads_dump_export = final_ads_dump_export[_is_man_row].copy()
+
+        # Build Category Dump (combines Sales Category and/or Ads Category if available)
+        category_dump_frames = []
+        if not final_overall_dump_export.empty and 'category' in final_overall_dump_export.columns:
+            valid_sales_cat = final_overall_dump_export[final_overall_dump_export['category'].notna() & (final_overall_dump_export['category'].astype(str).str.strip() != '')].copy()
+            if not valid_sales_cat.empty:
+                cat_sales_grp = valid_sales_cat.groupby(['Duration (Month)', 'Region', 'category'], dropna=False, as_index=False).agg(
+                    Units_Sold=('qty_sold', 'sum'),
+                    Gross_Sales=('gross_sales', 'sum')
+                )
+                cat_sales_grp['Source'] = 'Sales'
+                category_dump_frames.append(cat_sales_grp)
+
+        if not final_ads_dump_export.empty and 'Category' in final_ads_dump_export.columns:
+            valid_ads_cat = final_ads_dump_export[final_ads_dump_export['Category'].notna() & (final_ads_dump_export['Category'].astype(str).str.strip() != '')].copy()
+            if not valid_ads_cat.empty:
+                cat_ads_grp = valid_ads_cat.groupby(['Duration (Month)', 'Category', 'Sub Category'], dropna=False, as_index=False).agg(
+                    Impressions=('Impressions', 'sum'),
+                    Direct_ATC=('Direct ATC', 'sum'),
+                    Indirect_ATC=('Indirect ATC', 'sum'),
+                    Spends=('Estimated Budget Consumed', 'sum'),
+                    Direct_Sales=('Direct Sales', 'sum'),
+                    Indirect_Sales=('Indirect Sales', 'sum'),
+                    Direct_Orders=('Direct Quantities Sold', 'sum'),
+                    Indirect_Orders=('Indirect Quantities Sold', 'sum')
+                )
+                cat_ads_grp['Total_Ad_Sales'] = cat_ads_grp['Direct_Sales'] + cat_ads_grp['Indirect_Sales']
+                cat_ads_grp['Total_Ad_Orders'] = cat_ads_grp['Direct_Orders'] + cat_ads_grp['Indirect_Orders']
+                cat_ads_grp['Source'] = 'Ads'
+                category_dump_frames.append(cat_ads_grp)
+
         buffer_multi = io.BytesIO()
+        included_sheets = []
         with pd.ExcelWriter(buffer_multi, engine='openpyxl') as writer:
             clean_master_export_df.to_excel(writer, sheet_name='Consolidated_Master', index=False)
+            included_sheets.append('Consolidated_Master')
+
             final_ads_dump_export.to_excel(writer, sheet_name='ADs Dump', index=False)
-            final_overall_dump_export.to_excel(writer, sheet_name='Overall Dump', index=False)
+            included_sheets.append('ADs Dump')
+
+            if not rec_ads_dump_export.empty:
+                rec_ads_dump_export.to_excel(writer, sheet_name='Recommendation Ads Dump', index=False)
+                included_sheets.append('Recommendation Ads Dump')
+
+            if not manual_ads_dump_export.empty:
+                manual_ads_dump_export.to_excel(writer, sheet_name='Manual Ads Dump', index=False)
+                included_sheets.append('Manual Ads Dump')
+
+            if not final_overall_dump_export.empty:
+                final_overall_dump_export.to_excel(writer, sheet_name='Overall Dump', index=False)
+                included_sheets.append('Overall Dump')
+
+            if category_dump_frames:
+                final_category_dump = pd.concat(category_dump_frames, ignore_index=True)
+                final_category_dump.to_excel(writer, sheet_name='Category Dump', index=False)
+                included_sheets.append('Category Dump')
 
             for raw_tab_name, df_list in consolidated_raw_tabs.items():
                 combined_raw_tab_df = pd.concat(df_list, ignore_index=True)
                 clean_sheet_name = raw_tab_name[:31]
-                combined_raw_tab_df.to_excel(writer, sheet_name=clean_sheet_name, index=False)
+                if clean_sheet_name not in included_sheets:
+                    combined_raw_tab_df.to_excel(writer, sheet_name=clean_sheet_name, index=False)
+                    included_sheets.append(clean_sheet_name)
 
         buffer_multi.seek(0)
+        st.caption(f"Included sheets in Consolidated Workbook: {', '.join(included_sheets)}")
         st.download_button(
-            label="📥 Download Consolidated Master Workbook & Dumps (.xlsx)",
+            label="📥 Download Consolidated Master Workbook & All Dumps (.xlsx)",
             data=buffer_multi,
             file_name="Blinkit_Consolidated_Master_Report.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
