@@ -1848,10 +1848,58 @@ if uploaded_files:
                     )
 
                 st.markdown("---")
-                st.markdown("#### 🥧 Top 5 States & Top 5 Cities Contribution to Overall Sales & Orders (with AOV)")
+                st.markdown("#### 🥧 Product Variation Contribution (Main Pie + 3 Region Pies) & Top 5 Cities Contribution")
 
-                state_contrib = state_agg[state_agg['Total_Sales'] > 0].sort_values(by='Total_Sales', ascending=False).head(5).copy()
-                state_contrib['AOV'] = state_contrib.apply(lambda r: round(r['Total_Sales'] / r['Total_Orders'], 2) if r['Total_Orders'] > 0 else 0.0, axis=1)
+                def _build_variation_grp(df_slice):
+                    if df_slice is None or df_slice.empty:
+                        return pd.DataFrame()
+                    v_grp = df_slice.groupby(['_clean_product', '_mrp_label'], as_index=False).agg(
+                        Total_Sales=('_gross_amt', 'sum'),
+                        Total_Orders=(_order_col_city, 'nunique') if _order_col_city else ('_clean_product', 'count'),
+                        Units_Sold=('_qty', 'sum')
+                    )
+                    v_grp = v_grp[v_grp['Total_Sales'] > 0].sort_values(by='Total_Sales', ascending=False).copy()
+                    if v_grp.empty:
+                        return pd.DataFrame()
+                    v_grp['Variant_Label'] = v_grp.apply(
+                        lambda r: f"{r['_clean_product']} ({r['_mrp_label']})", axis=1
+                    )
+                    v_grp['AOV'] = v_grp.apply(
+                        lambda r: round(r['Total_Sales'] / r['Total_Orders'], 2) if r['Total_Orders'] > 0 else 0.0, axis=1
+                    )
+                    return v_grp
+
+                def _make_variation_pie(v_grp, chart_title, palette, show_outside_labels=True):
+                    fig = px.pie(
+                        v_grp,
+                        names='Variant_Label',
+                        values='Total_Sales',
+                        title=chart_title,
+                        color_discrete_sequence=palette
+                    )
+                    fig.update_traces(
+                        textposition='outside' if show_outside_labels else 'inside',
+                        textinfo='label+value+percent' if show_outside_labels else 'percent',
+                        texttemplate='%{label}: ₹%{value:,.0f} (%{percent})' if show_outside_labels else '%{percent}',
+                        hovertemplate='<b>Variant:</b> %{label}<br><b>Sales:</b> ₹%{value:,.2f}<br><b>Orders:</b> %{customdata[0]:,}<br><b>Units:</b> %{customdata[1]:,}<br><b>AOV:</b> ₹%{customdata[2]:,.2f}<br><b>Share:</b> %{percent}<extra></extra>',
+                        customdata=np.stack((v_grp['Total_Orders'], v_grp['Units_Sold'], v_grp['AOV']), axis=-1)
+                    )
+                    fig.update_layout(
+                        template='plotly_white',
+                        height=410,
+                        showlegend=not show_outside_labels,
+                        font=dict(family='Arial, sans-serif', color='#29465B', size=11)
+                    )
+                    return fig
+
+                main_var_grp = _build_variation_grp(scoped_sales)
+                top_3_regions = (
+                    month_filtered_sales.groupby('_region')['_gross_amt']
+                    .sum()
+                    .sort_values(ascending=False)
+                    .head(3)
+                    .index.tolist()
+                )
 
                 if city_col:
                     full_city_agg = month_filtered_sales.groupby(city_col).agg(
@@ -1867,40 +1915,15 @@ if uploaded_files:
                 col_p1, col_p2 = st.columns(2)
 
                 with col_p1:
-                    if not state_contrib.empty:
-                        variant_grp = scoped_sales.groupby(['_clean_product', '_mrp_label'], as_index=False).agg(
-                            Total_Sales=('_gross_amt', 'sum'),
-                            Total_Orders=(_order_col_city, 'nunique') if _order_col_city else ('_clean_product', 'count'),
-                            Units_Sold=('_qty', 'sum')
-                        ).sort_values(by='Total_Sales', ascending=False).head(6).copy()
-                        variant_grp['Variant_Label'] = variant_grp.apply(
-                            lambda r: f"{r['_clean_product']} ({r['_mrp_label']})", axis=1
-                        )
-                        variant_grp['AOV'] = variant_grp.apply(
-                            lambda r: round(r['Total_Sales'] / r['Total_Orders'], 2) if r['Total_Orders'] > 0 else 0.0, axis=1
-                        )
+                    if not main_var_grp.empty:
                         reg_title_suffix = f" — {sel_state}" if sel_state != "All Regions" else " — All Regions"
-                        fig_state_pie = px.pie(
-                            variant_grp,
-                            names='Variant_Label',
-                            values='Total_Sales',
-                            title=f'Top Product Variants Contribution{reg_title_suffix} (₹)',
-                            color_discrete_sequence=['#33546D', '#5B7F95', '#7FA3B8', '#A8C0D1', '#BFD4E3', '#D3DEE6']
+                        fig_main_var_pie = _make_variation_pie(
+                            main_var_grp,
+                            f'Main: Each Product Variation Contribution{reg_title_suffix} (₹)',
+                            ['#33546D', '#5B7F95', '#7FA3B8', '#A8C0D1', '#BFD4E3', '#D3DEE6'],
+                            show_outside_labels=True
                         )
-                        fig_state_pie.update_traces(
-                            textposition='outside',
-                            textinfo='label+value+percent',
-                            texttemplate='%{label}: ₹%{value:,.0f} (%{percent})',
-                            hovertemplate='<b>Variant:</b> %{label}<br><b>Sales:</b> ₹%{value:,.2f}<br><b>Orders:</b> %{customdata[0]:,}<br><b>Units:</b> %{customdata[1]:,}<br><b>AOV:</b> ₹%{customdata[2]:,.2f}<br><b>Share:</b> %{percent}<extra></extra>',
-                            customdata=np.stack((variant_grp['Total_Orders'], variant_grp['Units_Sold'], variant_grp['AOV']), axis=-1)
-                        )
-                        fig_state_pie.update_layout(
-                            template='plotly_white',
-                            height=430,
-                            showlegend=False,
-                            font=dict(family='Arial, sans-serif', color='#29465B', size=11)
-                        )
-                        st.plotly_chart(fig_state_pie, use_container_width=True)
+                        st.plotly_chart(fig_main_var_pie, use_container_width=True)
 
                 with col_p2:
                     if not city_contrib.empty:
@@ -1919,10 +1942,33 @@ if uploaded_files:
                         )
                         fig_city_pie.update_layout(
                             template='plotly_white',
-                            height=430,
+                            height=410,
                             font=dict(family='Arial, sans-serif', color='#29465B')
                         )
                         st.plotly_chart(fig_city_pie, use_container_width=True)
+
+                if top_3_regions:
+                    st.markdown("##### 🌍 Each Product Variation Contribution — Top 3 Regions")
+                    reg_pie_cols = st.columns(3)
+                    region_palettes = [
+                        ['#243A4D', '#33546D', '#5B7F95', '#87A8BD', '#BFD4E3'],
+                        ['#2F5D62', '#467B80', '#67999E', '#92B8BC', '#C2D8DA'],
+                        ['#3B5266', '#56728A', '#7691A8', '#9EB4C7', '#C7D6E3'],
+                    ]
+                    for idx, reg_name in enumerate(top_3_regions):
+                        with reg_pie_cols[idx]:
+                            r_slice = month_filtered_sales[month_filtered_sales['_region'] == reg_name]
+                            r_var_grp = _build_variation_grp(r_slice)
+                            if not r_var_grp.empty:
+                                fig_r_pie = _make_variation_pie(
+                                    r_var_grp,
+                                    f"{idx + 1}. {reg_name} — Variation Contribution (₹)",
+                                    region_palettes[idx % len(region_palettes)],
+                                    show_outside_labels=False
+                                )
+                                st.plotly_chart(fig_r_pie, use_container_width=True)
+                            else:
+                                st.info(f"No variation sales for {reg_name}.")
             else:
                 st.info("Please upload a Sales Report to view Region Level Overview.")
 
