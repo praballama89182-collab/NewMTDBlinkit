@@ -1850,6 +1850,37 @@ if uploaded_files:
                 st.markdown("---")
                 st.markdown("#### 🥧 Product Variation Contribution (Main Pie + 3 Region Pies) & Top 5 Cities Contribution")
 
+                def _ensure_sales_geo_cols(df_in):
+                    if df_in is None or df_in.empty:
+                        return pd.DataFrame()
+                    out = df_in.copy()
+
+                    if '_gross_amt' not in out.columns:
+                        gross_c = next((c for c in ['Total Gross Bill Amount', 'Gross Amount', 'Total Amount', 'Bill Amount', 'gross_sales'] if c in out.columns), None)
+                        out['_gross_amt'] = pd.to_numeric(out[gross_c], errors='coerce').fillna(0.0) if gross_c else 0.0
+
+                    if '_qty' not in out.columns:
+                        qty_c = next((c for c in ['Quantity', 'Qty', 'Units', 'qty_sold'] if c in out.columns), None)
+                        out['_qty'] = pd.to_numeric(out[qty_c], errors='coerce').fillna(0.0) if qty_c else 1.0
+
+                    if '_region' not in out.columns:
+                        st_c = next((c for c in ['Supply State', 'Region', 'State'] if c in out.columns), None)
+                        out['_region'] = out[st_c].fillna("Unspecified").astype(str).str.strip().str.title() if st_c else "All Regions"
+
+                    if '_clean_product' not in out.columns:
+                        pr_c = next((c for c in ['Product Name', 'Item Name', 'Product', 'item_name'] if c in out.columns), None)
+                        out['_clean_product'] = out[pr_c].fillna("Unknown").astype(str).str.strip() if pr_c else "Unknown"
+
+                    if '_mrp_label' not in out.columns:
+                        mr_c = next((c for c in ['MRP (Rs)', 'MRP', 'mrp'] if c in out.columns), None)
+                        if mr_c:
+                            mr_num = pd.to_numeric(out[mr_c], errors='coerce').fillna(0.0)
+                            out['_mrp_label'] = mr_num.apply(lambda x: f"₹{int(round(x)):,}" if float(x).is_integer() else f"₹{x:,.2f}")
+                        else:
+                            out['_mrp_label'] = "N/A"
+
+                    return out
+
                 def _build_variation_grp(df_slice):
                     if df_slice is None or df_slice.empty:
                         return pd.DataFrame()
@@ -1892,6 +1923,9 @@ if uploaded_files:
                     )
                     return fig
 
+                month_filtered_sales = _ensure_sales_geo_cols(month_filtered_sales)
+                scoped_sales = _ensure_sales_geo_cols(scoped_sales)
+
                 main_var_grp = _build_variation_grp(scoped_sales)
                 top_3_regions = (
                     month_filtered_sales.groupby('_region')['_gross_amt']
@@ -1899,9 +1933,10 @@ if uploaded_files:
                     .sort_values(ascending=False)
                     .head(3)
                     .index.tolist()
+                    if not month_filtered_sales.empty else []
                 )
 
-                if city_col:
+                if not month_filtered_sales.empty and city_col and city_col in month_filtered_sales.columns:
                     full_city_agg = month_filtered_sales.groupby(city_col).agg(
                         Total_Sales=('_gross_amt', 'sum'),
                         Total_Orders=(_order_col_city, 'nunique') if _order_col_city else (city_col, 'count')
